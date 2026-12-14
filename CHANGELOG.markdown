@@ -6,6 +6,40 @@
   merges bins in a single pass instead of `group_by`/`map`/`map`/`sort_by`. In a synthetic 41-layer web request this
   removes ~78% of the allocations made while recording, and ~77% with a 201-layer request.
 
+# 7.1.0
+
+This release changes when the agent starts. It no longer starts threads or makes network calls while the app boots: each process starts reporting once it has booted and does work, such as its first request or job, or an app server or job framework hook. A process that is idle sends nothing until then, so where no such hook applies, a deploy shows up in Scout with the first traffic. It also adds timeouts to the reporting HTTP connection.
+
+- Set connect, read and write timeouts on the reporting HTTP connection so a slow or unresponsive Scout host can no longer block the reporting thread for Net::HTTP's 60s default. Configurable via `connect_timeout`, `read_timeout` and `write_timeout` (each defaults to 5s; `write_timeout` requires Ruby 2.6+). A value that isn't a positive number of seconds falls back to the default. On exit, the agent now waits for its reporting thread at most about one report's timeouts (their sum plus a second), after saving its metrics, and not at all while that thread sends the startup report. It no longer interrupts a report in progress (on Ruby 3.3 that cancelled its DNS lookup), and a report cut off by the exit before its payload started going out gives up its claim on that minute, so another process on the host can still send it (#617, #618)
+- Stop capturing background job errors when `errors_enabled` is false (the default). The SolidQueue, GoodJob, DelayedJob, Que, Sneakers, Shoryuken and Faktory integrations captured failed jobs into the error buffer regardless of the setting, and when errors are enabled they now also skip exceptions listed in `errors_ignored_exceptions` (by default `ActiveRecord::RecordNotFound` and `ActionController::RoutingError`) (#658)
+- Fix `ScoutApm::ErrorService.capture`, which raised `NoMethodError` when errors were enabled. It now delegates to `ScoutApm::Error.capture`, so an exception that was never raised gets a backtrace instead of raising in Rails apps (#658)
+- Start no agent threads and make no network calls while the app boots. Instruments are still installed at boot, but each process starts reporting on its own once the app has booted and the process does work: its first request or job, or an app server or job framework hook that runs in it (Puma's `before_worker_boot`, Unicorn, Passenger, Rainbows, Sidekiq startup, Resque `before_first_fork`, DelayedJob). A preloading master (Puma `preload_app!`, which `bin/rails server` uses on Rails 8, or Unicorn) serves nothing, so it no longer runs agent threads or reports, and Puma no longer lists agent threads in its "Detected N Thread(s) started in app boot" warning (#618)
+- A process that is idle sends nothing, not even its startup report, until its first request or job, so without one of those hooks a deploy shows up in Scout when the first traffic arrives. The startup report is sent once per process tree: each worker of a preloading master that never reported sends its own, but a process forked from one that already sent it (such as a Resque job's child) doesn't. Resque with `start_resque_server_instrument: false` forks a child per job that reports on its own, so each job's child may start its own metrics thread; the Resque parent reports either way, and sends what those children save (they save only when Resque runs at_exit hooks, `RUN_AT_EXIT_HOOKS`; by default they leave with `exit!`)
+- A forked child no longer reports metrics or errors that its parent had collected but not yet sent, or a request the parent had in progress. Servers that refork workers from a worker (Puma `fork_worker`, Puma 8.1's `mold_worker`, Pitchfork) are not covered yet. A preloading master that does real work before it forks (such as a warm-up request in `config.ru`, or a job run in a `before_fork` hook) starts reporting in the master, so its agent threads exist when it forks. Resque's per-job forks are not covered either: the long-lived Resque parent starts reporting from its `before_first_fork` hook, as before, so its agent threads are running while it forks each job. On Ruby 3.3 and older, a fork while one of those threads is in a DNS lookup (`getaddrinfo`) can leave the job's child hung; Ruby 3.4 and later make fork wait for DNS lookups (#618, #661)
+- `Agent#start_background_worker` now starts reporting the same way as the agent's own hooks: it ignores its arguments, sends the startup report once per process tree, returns false until the app has booted, and returns true when reporting is already running, and `Agent#start_background_worker?` is kept for compatibility and always returns true (#618)
+- The error service thread starts on the first captured error instead of at boot, and the async recording thread on the first request (#618)
+- Failing to create a thread (`ThreadError: can't alloc thread`) no longer aborts the agent's start. The agent logs a warning and tries again a minute later, and async recording falls back to recording inline (#618)
+- Report the app server as `puma` instead of `null` when Puma is started with `bin/rails server` (#618)
+- The startup report no longer loads `ActiveRecord::Base` while the app's initializers are still running, which made Rails ignore ActiveRecord settings made in an initializer, such as `config.active_record.encryption` keys and `filter_parameters` (#656)
+
+# 7.0.0
+
+This release officially drops support for Ruby 2.1 through 2.4. The gem now requires Ruby 2.5 or newer.
+
+- Require Ruby 2.5 or newer (`required_ruby_version >= 2.5`); Ruby 2.1–2.4 are no longer supported
+- Avoid Ruby 3.4+ "literal string will be frozen" deprecation warnings in `UniqueId` and `LayawayFile` (#652)
+- DevTrace now injects its trace into HTML responses that another middleware, such as Hotwire::Spark, returns as a plain Array body (#653)
+- Resque: forked workers now send the parent's remote server a token it generates at startup, and a second Resque parent on the same host binds a free port if `remote_agent_port` is taken (#654)
+
+# 6.4.0
+
+HTTPS reporting now verifies Scout's certificates against the OS trust store by default instead of the CA file bundled with the gem. To keep using a specific CA file, set `SCOUT_SSL_CERT_FILE` (or `ssl_cert_file`) to its path.
+
+- Use the OS trust store by default for HTTPS reporting, falling back to the bundled CA file when unavailable (#647)
+- Fall back to the bundled CA file when the OS certificate directory has no certificates or `SSL_CERT_FILE`/`SSL_CERT_DIR` is set, and log which trust store HTTPS reporting uses (#649)
+- Update the bundled CA file to Mozilla's current root certificates, removing roots Mozilla no longer trusts (#650)
+>>>>>>> origin/master
+
 # 6.3.3
 
 - Encode the JSON reporting payload with the json library instead of the hand-written encoder (#641)
@@ -15,7 +49,6 @@
 # 6.3.2
 
 - Build the per-minute debug dumps of metrics, slow traces and auto-instrument histograms only when debug logging is enabled (#639)
->>>>>>> origin/master
 
 # 6.3.1
 
