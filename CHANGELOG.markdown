@@ -5,6 +5,11 @@
   no longer allocates per lookup, `MetricConverter` reuses its two `MetricMeta` records, and `NumericHistogram#combine!`
   merges bins in a single pass instead of `group_by`/`map`/`map`/`sort_by`. In a synthetic 41-layer web request this
   removes ~78% of the allocations made while recording, and ~77% with a 201-layer request.
+# 7.1.1
+
+This release restores trace backtraces, and the method names in them, on Ruby 3.4 and newer.
+
+- Keep request and job trace backtraces on Ruby 3.4 and newer. Ruby 3.4 writes backtrace frames as `'block in User#save'` instead of `` `block in save' ``, which detailed traces couldn't parse, so slow spans lost their backtrace in the trace Timeline and frames in the trace Summary showed no method name. The agent now sends trace backtrace frames in the pre-3.4 format on every Ruby (error backtraces are unchanged), keeps frames from code evaluated at line 0, which have no line number, and skips a frame it can't parse instead of dropping the whole backtrace (#663)
 
 # 7.1.0
 
