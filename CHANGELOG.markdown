@@ -1,5 +1,10 @@
 # Pending
 
+- Reduce allocations and CPU in the request recording hot path. Layer child traversal no longer builds an empty
+  `LayerChildrenSet` per leaf layer, `MetricMeta` memoizes its downcased name/scope/desc and bucket split, `Config#value`
+  no longer allocates per lookup, `MetricConverter` reuses its two `MetricMeta` records, and `NumericHistogram#combine!`
+  merges bins in a single pass instead of `group_by`/`map`/`map`/`sort_by`. In a synthetic 41-layer web request this
+  removes ~78% of the allocations made while recording, and ~77% with a 201-layer request.
 # 7.1.1
 
 This release restores trace backtraces, and the method names in them, on Ruby 3.4 and newer.
@@ -38,6 +43,7 @@ HTTPS reporting now verifies Scout's certificates against the OS trust store by 
 - Use the OS trust store by default for HTTPS reporting, falling back to the bundled CA file when unavailable (#647)
 - Fall back to the bundled CA file when the OS certificate directory has no certificates or `SSL_CERT_FILE`/`SSL_CERT_DIR` is set, and log which trust store HTTPS reporting uses (#649)
 - Update the bundled CA file to Mozilla's current root certificates, removing roots Mozilla no longer trusts (#650)
+>>>>>>> origin/master
 
 # 6.3.3
 
